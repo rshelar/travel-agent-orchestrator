@@ -76,6 +76,8 @@ A tool error does not stop the agent. It is returned to the model as `{"error": 
 
 Conversation history is kept by OpenAI and linked through `previous_response_id`, so the system prompt is sent only once.
 
+For why the agent uses two loops, see [decision record 1](docs/decisions/0001-session-and-turn-loops.md).
+
 ---
 
 # Core Workflow
