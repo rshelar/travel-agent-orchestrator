@@ -134,6 +134,10 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
             # should be shown to the user (printed above). This marks the end of a turn.
             return response.id
 
+        # One response can hold several tool calls. The model writes them all before it
+        # sees any of their results, so they should not depend on each other. Run every
+        # one, and only then decide what to do next. If the conversation continues, the
+        # API expects a result for each call, matched by call_id.
         results = []
         plan_saved = False
         for tc in tool_calls:
@@ -143,15 +147,22 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
             )
             if tc.name == "save_travel_plan" and ok:
                 print(f"\n{output}")
-                # Don't return yet: one response can hold several tool calls, and
-                # returning here would skip the ones after this.
+                # Why not return here? Saving is the final step, so this should be the
+                # only tool call in the response. But the model decides that, and nothing
+                # enforces it. Returning now would silently skip any calls after this one.
+                # Treat model output like any outside input: expect the sensible case, but
+                # don't depend on it. (Passing parallel_tool_calls=False to the API would
+                # enforce at most one call per response.)
                 plan_saved = True
 
         if plan_saved:
             # The final result of the task is ready, so the turn is over. There is
             # nothing left to discuss, so None tells run() to end the session too.
+            # The results are not sent back, because no model call follows.
             return None
 
+        # The turn is not over: the model asked for tools and is waiting for the results.
+        # Send them, including any errors, as the input of the next model call.
         turn_input, previous_id = results, response.id
 
     raise RuntimeError(f"Turn exceeded {MAX_STEPS_PER_TURN} model calls")
