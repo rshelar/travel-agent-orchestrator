@@ -1,0 +1,250 @@
+import importlib
+import json
+from types import SimpleNamespace as NS
+
+import openai
+import pytest
+
+import agent
+import tools
+
+PLAN = {
+    "user_name": "Blake",
+    "destination": "Half Moon Bay",
+    "activities": ["Hiking"],
+    "accommodation": "Hostel",
+    "transportation": "Bus",
+    "estimated_budget": "$300",
+    "travel_dates": None,
+    "notes": None,
+}
+
+
+def text(value):
+    return NS(type="message", content=[NS(type="output_text", text=value)])
+
+
+def refusal(value):
+    return NS(type="message", content=[NS(type="refusal", refusal=value)])
+
+
+def call(name, args="{}", call_id="c1"):
+    arguments = args if isinstance(args, str) else json.dumps(args)
+    return NS(type="function_call", name=name, arguments=arguments, call_id=call_id)
+
+
+def reply(*output, status="completed", reason=None, error=None):
+    return NS(
+        output=list(output),
+        status=status,
+        incomplete_details=NS(reason=reason) if reason else None,
+        error=NS(message=error) if error else None,
+    )
+
+
+class FakeClient:
+    """Returns scripted responses in order and records every call."""
+
+    def __init__(self, script):
+        self.script = iter(script)
+        self.calls = []
+        self.responses = NS(create=self.create)
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        response = next(self.script)
+        response.id = f"r{len(self.calls)}"
+        return response
+
+
+@pytest.fixture
+def model(monkeypatch, tmp_path):
+    monkeypatch.setattr(tools, "OUTPUT_DIR", tmp_path)
+
+    def install(*script):
+        fake = FakeClient(script)
+        monkeypatch.setattr(agent, "client", fake)
+        return fake
+
+    return install
+
+
+@pytest.fixture
+def user(monkeypatch):
+    """Script what the user types. An exception instance is raised instead."""
+
+    def install(*lines):
+        lines = iter(lines)
+
+        def fake_input(_prompt=""):
+            line = next(lines)
+            if isinstance(line, BaseException):
+                raise line
+            return line
+
+        monkeypatch.setattr("builtins.input", fake_input)
+
+    return install
+
+
+# --- inner loop -------------------------------------------------------------
+
+
+def test_text_reply_ends_turn(model, capsys):
+    fake = model(reply(text("Hello")))
+    assert agent.run_turn([]) == "r1"
+    assert len(fake.calls) == 1
+    assert "Assistant: Hello" in capsys.readouterr().out
+
+
+def test_tool_call_loops_and_text_alongside_it_is_printed(model, capsys):
+    fake = model(
+        reply(text("Let me check"), call("load_user_profiles", call_id="abc")),
+        reply(text("Pick one")),
+    )
+    assert agent.run_turn([]) == "r2"
+
+    second = fake.calls[1]
+    assert second["previous_response_id"] == "r1"
+    (result,) = second["input"]
+    assert result["type"] == "function_call_output"
+    assert result["call_id"] == "abc"
+    assert [p["name"] for p in json.loads(result["output"])] == ["Blake", "Daniel", "David", "Luca"]
+    assert "Assistant: Let me check" in capsys.readouterr().out
+
+
+def test_every_tool_call_in_a_response_gets_a_result(model):
+    fake = model(
+        reply(call("load_user_profiles", call_id="a"), call("nope", call_id="b")),
+        reply(text("ok")),
+    )
+    agent.run_turn([])
+    assert [r["call_id"] for r in fake.calls[1]["input"]] == ["a", "b"]
+
+
+def test_invalid_plan_is_returned_and_can_be_resubmitted(model, tmp_path):
+    bad = {**PLAN, "activities": "Hiking"}
+    fake = model(reply(call("save_travel_plan", bad)), reply(call("save_travel_plan", PLAN)))
+    assert agent.run_turn([]) is None
+    assert "ValidationError" in json.loads(fake.calls[1]["input"][0]["output"])["error"]
+    assert (tmp_path / "travel_plan_blake.json").exists()
+
+
+def test_tool_calls_after_a_save_still_run(model, tmp_path):
+    second = {**PLAN, "user_name": "Luca"}
+    model(reply(call("save_travel_plan", PLAN), call("save_travel_plan", second)))
+    assert agent.run_turn([]) is None
+    assert (tmp_path / "travel_plan_blake.json").exists()
+    assert (tmp_path / "travel_plan_luca.json").exists()
+
+
+def test_step_limit_is_exact(model):
+    fake = model(*(reply(call("load_user_profiles")) for _ in range(50)))
+    with pytest.raises(RuntimeError, match="exceeded 20 model calls"):
+        agent.run_turn([])
+    assert len(fake.calls) == agent.MAX_STEPS_PER_TURN == 20
+
+
+def test_incomplete_response_names_reason(model):
+    model(reply(text("Hel"), status="incomplete", reason="max_output_tokens"))
+    with pytest.raises(RuntimeError, match="incomplete: max_output_tokens"):
+        agent.run_turn([])
+
+
+def test_failed_response_names_error(model):
+    model(reply(status="failed", error="server exploded"))
+    with pytest.raises(RuntimeError, match="failed: server exploded"):
+        agent.run_turn([])
+
+
+def test_refusal_is_printed(model, capsys):
+    model(reply(refusal("I can't help with that")))
+    agent.run_turn([])
+    assert "I can't help with that" in capsys.readouterr().out
+
+
+# --- session loop -----------------------------------------------------------
+
+
+def test_session_continues_after_text_until_plan_saved(model, user, tmp_path, capsys):
+    fake = model(
+        reply(text("Which profile?")),
+        reply(text("Beach or hills?")),
+        reply(call("save_travel_plan", PLAN)),
+    )
+    user("Blake", "Hills, save it")
+    agent.run()
+
+    assert json.loads((tmp_path / "travel_plan_blake.json").read_text()) == PLAN
+    out = capsys.readouterr().out
+    assert "Travel plan saved to travel_plan_blake.json" in out
+    assert "without a saved plan" not in out
+
+    assert [c["previous_response_id"] for c in fake.calls] == [None, "r1", "r2"]
+    assert [c["input"][0]["role"] for c in fake.calls] == ["system", "user", "user"]
+    assert all(c["tools"] is agent.TOOLS for c in fake.calls)
+
+
+@pytest.mark.parametrize("leave", ["exit", " QUIT ", EOFError(), KeyboardInterrupt()])
+def test_user_can_leave(model, user, capsys, leave):
+    fake = model(reply(text("Hi")))
+    user(leave)
+    agent.run()
+    assert len(fake.calls) == 1
+    assert "Session ended without a saved plan." in capsys.readouterr().out
+
+
+def test_empty_input_is_not_sent(model, user):
+    fake = model(reply(text("Hi")), reply(text("Sure")))
+    user("", "   ", "Blake", "exit")
+    agent.run()
+    assert len(fake.calls) == 2
+    assert fake.calls[1]["input"] == [{"role": "user", "content": "Blake"}]
+
+
+# --- tools ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name, arguments, expected",
+    [
+        ("nope", "{}", "Unknown tool: nope"),
+        ("load_user_profiles", "{bad", "JSONDecodeError"),
+        ("load_user_profiles", "[1]", "TypeError"),
+        ("save_travel_plan", "{}", "TypeError"),
+    ],
+)
+def test_bad_tool_calls_return_errors(name, arguments, expected):
+    output, ok = agent._dispatch(name, arguments)
+    assert not ok
+    assert expected in json.loads(output)["error"]
+
+
+def test_unsafe_user_name_stays_in_output_dir(model, tmp_path):
+    message = tools.save_travel_plan(**{**PLAN, "user_name": "a/../../x"})
+    assert message == "Travel plan saved to travel_plan_a_x.json"
+    assert (tmp_path / "travel_plan_a_x.json").exists()
+
+
+def test_user_name_without_letters_is_rejected():
+    with pytest.raises(ValueError):
+        tools.save_travel_plan(**{**PLAN, "user_name": "../"})
+
+
+@pytest.mark.parametrize("tool", agent.TOOLS, ids=lambda t: t["name"])
+def test_tool_schemas_meet_strict_mode_rules(tool):
+    params = tool["parameters"]
+    assert tool["strict"] is True
+    assert params["additionalProperties"] is False
+    assert set(params["required"]) == set(params["properties"])
+
+
+# --- demo -------------------------------------------------------------------
+
+
+def test_importing_demo_makes_no_api_call(monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise AssertionError("client created at import time")
+
+    monkeypatch.setattr(openai, "OpenAI", fail)
+    importlib.import_module("examples.structured_output_demo")

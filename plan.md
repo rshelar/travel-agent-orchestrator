@@ -1,3 +1,5 @@
+> Historical brief. The agent now talks to the user in plain text instead of through `read_user_input`, so only tool calls are structured. See README.md for the current design.
+
 # Problem Statement
 In this exercise we have to design and implement a multi-turn conversational travel 
 assistant using OpenAI with Function/Tool Calling. The assistant should:
