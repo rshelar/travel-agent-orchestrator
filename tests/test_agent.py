@@ -130,6 +130,14 @@ def test_invalid_plan_is_returned_and_can_be_resubmitted(model, tmp_path):
     assert (tmp_path / "travel_plan_blake.json").exists()
 
 
+def test_tool_calls_after_a_save_still_run(model, tmp_path):
+    second = {**PLAN, "user_name": "Luca"}
+    model(reply(call("save_travel_plan", PLAN), call("save_travel_plan", second)))
+    assert agent.run_turn([]) is None
+    assert (tmp_path / "travel_plan_blake.json").exists()
+    assert (tmp_path / "travel_plan_luca.json").exists()
+
+
 def test_step_limit_is_exact(model):
     fake = model(*(reply(call("load_user_profiles")) for _ in range(50)))
     with pytest.raises(RuntimeError, match="exceeded 20 model calls"):

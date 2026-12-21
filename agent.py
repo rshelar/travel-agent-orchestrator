@@ -1,3 +1,32 @@
+"""A small travel-planning agent, built the way production agents are: two nested loops.
+
+What is a turn?
+
+    Think of chess. A turn is your move, and then the other side's. While you are
+    taking your turn the other player waits, however long you take.
+
+    Here the two players are the user and the agent. The agent's turn starts when it
+    receives the user's message and ends when it replies. In between it can:
+
+    - think: the model reasons about what to do. This changes nothing outside.
+    - act: the model asks for tools, and this program runs them. Unlike thinking,
+      this can affect the outside world. A tool can read a file, but it can also
+      write one or send an email. That is why many agents ask for approval before
+      running some tools.
+
+    So a turn is "think, act as needed, then hand over". It is not one model call:
+    a single turn may take many.
+
+The two loops:
+
+    Outer loop, run():       the session, like the whole game. The user and the
+                             agent alternate turns until the plan is saved or the
+                             user leaves.
+    Inner loop, run_turn():  one agent turn. Call the model, run the tools it asks
+                             for, send back the results, and repeat until it replies
+                             without asking for a tool.
+"""
+
 import json
 
 from dotenv import load_dotenv
@@ -68,9 +97,23 @@ def _print_messages(response) -> None:
 
 
 def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | None:
-    """Inner loop: call the model and run its tools until it replies without a tool call.
+    """Inner loop: run one agent turn, from the user's message to the agent's reply.
 
-    Returns the id of the turn's last response, or None if the plan was saved.
+    A turn is NOT one model call. Each response from the model may ask for tools, and
+    each batch of tool results needs another model call. If the model asks for tools
+    99 times and then replies, that is 100 model calls but still one turn, because the
+    user was not involved in between:
+
+        user message
+          -> model call 1: "run tool A"     -> run it, send the result back
+          -> model call 2: "run tool B"     -> run it, send the result back
+          -> model call 3: "Here's my idea" -> no tool call, so the turn is over
+
+    MAX_STEPS_PER_TURN caps the model calls, so a model that never stops asking for
+    tools cannot run forever.
+
+    Returns the id of the turn's last response, which the next turn continues from,
+    or None if the plan was saved and the session is finished.
     """
     for _ in range(MAX_STEPS_PER_TURN):
         # previous_response_id carries the history, but not the tool definitions,
@@ -86,7 +129,10 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
 
         tool_calls = [item for item in response.output if item.type == "function_call"]
         if not tool_calls:
-            return response.id  # turn over: the user speaks next
+            # No tool_calls in the response means the model is done fetching all the
+            # information it needs by running tools and has constructed a response that
+            # should be shown to the user (printed above). This marks the end of a turn.
+            return response.id
 
         results = []
         plan_saved = False
@@ -97,10 +143,14 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
             )
             if tc.name == "save_travel_plan" and ok:
                 print(f"\n{output}")
+                # Don't return yet: one response can hold several tool calls, and
+                # returning here would skip the ones after this.
                 plan_saved = True
 
         if plan_saved:
-            return None  # task done: end the session
+            # The final result of the task is ready, so the turn is over. There is
+            # nothing left to discuss, so None tells run() to end the session too.
+            return None
 
         turn_input, previous_id = results, response.id
 
@@ -122,11 +172,27 @@ def _read_user_message() -> str | None:
 
 
 def run() -> None:
-    """Outer loop: the session. Ends when a plan is saved or the user leaves."""
+    """Outer loop: the session, where the user and the agent take turns.
+
+    Why two loops? They answer different questions:
+
+    - The inner loop, run_turn(), asks "does the model need another tool?" The model
+      decides when it ends, by replying without a tool call.
+    - This outer loop asks "is the conversation finished?" A reply ends only the
+      agent's turn, so the user can answer, change their mind or ask for more.
+
+    With a single loop, a plain reply from the model would end the whole program.
+
+    The session ends when the plan is saved or the user leaves. If a model response
+    fails or a turn hits its step limit, run_turn() raises an error instead.
+    """
     # The system prompt is sent once; previous_response_id carries it from here on.
     response_id = run_turn([{"role": "system", "content": SYSTEM_PROMPT}])
 
-    while response_id is not None:
+    while True:
+        if response_id is None:
+            return  # plan saved; run_turn() already printed the confirmation
+
         message = _read_user_message()
         if message is None:
             print("\nSession ended without a saved plan.")
