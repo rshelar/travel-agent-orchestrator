@@ -109,8 +109,8 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
           -> model call 2: "run tool B"     -> run it, send the result back
           -> model call 3: "Here's my idea" -> no tool call, so the turn is over
 
-    MAX_STEPS_PER_TURN caps the model calls, so a model that never stops asking for
-    tools cannot run forever.
+    In principle a turn can be that long. In this program MAX_STEPS_PER_TURN sets a much
+    lower cap, so a model that never stops asking for tools cannot run forever.
 
     Returns the id of the turn's last response, which the next turn continues from,
     or None if the plan was saved and the session is finished.
