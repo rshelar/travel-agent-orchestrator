@@ -55,6 +55,8 @@ python agent.py                       # interactive; makes paid OpenAI API calls
 - `user_profiles.txt`: sample traveler profiles.
 - `examples/`: a sample plan and a standalone demo. The agent uses neither.
 - `README.md`: the project overview and current design.
+- `docs/decisions/`: why major design choices were made. Read the relevant record before
+  changing the agent loop or another design it covers.
 
 The agent uses the OpenAI Responses API. OpenAI stores the conversation, and
 `previous_response_id` links each call to the last. Keep OpenAI as the provider unless asked
@@ -104,3 +106,7 @@ The last two rules describe where the project is heading. The code does not enfo
 
 Update `README.md` when behavior or design changes. Update this file when a command, rule or
 the code map changes. Keep it short, and leave out anything that is easy to see in the code.
+
+For a major design choice, add a short numbered record in `docs/decisions/` covering the
+context, options, decision and consequences. Don't rewrite an accepted record when the design
+changes. Add a new one, and mark the old one as superseded.
