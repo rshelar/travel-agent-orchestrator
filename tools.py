@@ -1,3 +1,10 @@
+"""Concepts: tool design, validating model output.
+
+A tool has two halves. The definition is what the model reads to decide when and how to
+call it. The implementation is ordinary Python that this program runs. The model never runs
+code itself: it only asks, so the implementation checks what it asked for before acting.
+"""
+
 import json
 import re
 from pathlib import Path
