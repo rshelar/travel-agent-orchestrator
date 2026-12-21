@@ -54,7 +54,7 @@ python agent.py                       # interactive; makes paid OpenAI API calls
 - `tests/test_agent.py`: tests that use a scripted `FakeClient` in place of OpenAI.
 - `user_profiles.txt`: sample traveler profiles.
 - `examples/`: a sample plan and a standalone demo. The agent uses neither.
-- `plan.md`: the original brief, kept for history. `README.md` describes the current design.
+- `README.md`: the project overview and current design.
 
 The agent uses the OpenAI Responses API. OpenAI stores the conversation, and
 `previous_response_id` links each call to the last. Keep OpenAI as the provider unless asked
