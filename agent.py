@@ -19,6 +19,19 @@ What is a turn?
     So a turn is "think, act as needed, then hand over". It is not one model call:
     a single turn may take many.
 
+Who calls the tools?
+
+    Only the model asks for tools, and only during the agent's turn. In their turn, the
+    user just provides a message. That message may lead to many tool calls or none, but
+    it never runs a tool directly.
+
+    The model cannot run anything either. It asks, and this program decides what to do:
+
+        user message -> model asks for a tool -> program runs it -> result goes to the model
+
+    That middle step, _dispatch(), is where an agent can check a request, refuse it or ask
+    the user to approve it. Here it runs any tool it knows.
+
 The two loops:
 
     Outer loop, run():       the session, like the whole game. The user and the
