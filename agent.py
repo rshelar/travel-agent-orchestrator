@@ -1,4 +1,6 @@
-"""A small travel-planning agent, built the way production agents are: two nested loops.
+"""Concepts: the agent loop, tool calling, multi-turn conversation.
+
+A small travel-planning agent, built the way production agents are: two nested loops.
 
 What is a turn?
 

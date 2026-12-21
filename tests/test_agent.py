@@ -1,3 +1,10 @@
+"""Concepts: testing an agent without calling the model.
+
+A real model is slow, costs money and can answer differently each time. FakeClient plays back
+scripted replies instead, so these tests check our code (the loops, tool handling and errors)
+the same way on every run. They do not check how good the model's answers are.
+"""
+
 import importlib
 import json
 from types import SimpleNamespace as NS
