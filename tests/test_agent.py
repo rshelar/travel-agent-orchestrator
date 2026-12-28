@@ -13,7 +13,9 @@ import openai
 import pytest
 
 import agent
+import search_log
 import tools
+from travel_tools import CATALOG
 
 PLAN = {
     "user_name": "Blake",
@@ -67,6 +69,7 @@ class FakeClient:
 @pytest.fixture
 def model(monkeypatch, tmp_path):
     monkeypatch.setattr(tools, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(search_log, "LOG_FILE", tmp_path / "search_log.jsonl")
 
     def install(*script):
         fake = FakeClient(script)
@@ -99,7 +102,7 @@ def user(monkeypatch):
 
 def test_text_reply_ends_turn(model, capsys):
     fake = model(reply(text("Hello")))
-    assert agent.run_turn([]) == "r1"
+    assert agent.run_turn([], agent.new_toolbox()) == "r1"
     assert len(fake.calls) == 1
     assert "Assistant: Hello" in capsys.readouterr().out
 
@@ -109,7 +112,7 @@ def test_tool_call_loops_and_text_alongside_it_is_printed(model, capsys):
         reply(text("Let me check"), call("load_user_profiles", call_id="abc")),
         reply(text("Pick one")),
     )
-    assert agent.run_turn([]) == "r2"
+    assert agent.run_turn([], agent.new_toolbox()) == "r2"
 
     second = fake.calls[1]
     assert second["previous_response_id"] == "r1"
@@ -125,14 +128,14 @@ def test_every_tool_call_in_a_response_gets_a_result(model):
         reply(call("load_user_profiles", call_id="a"), call("nope", call_id="b")),
         reply(text("ok")),
     )
-    agent.run_turn([])
+    agent.run_turn([], agent.new_toolbox())
     assert [r["call_id"] for r in fake.calls[1]["input"]] == ["a", "b"]
 
 
 def test_invalid_plan_is_returned_and_can_be_resubmitted(model, tmp_path):
     bad = {**PLAN, "activities": "Hiking"}
     fake = model(reply(call("save_travel_plan", bad)), reply(call("save_travel_plan", PLAN)))
-    assert agent.run_turn([]) is None
+    assert agent.run_turn([], agent.new_toolbox()) is None
     assert "ValidationError" in json.loads(fake.calls[1]["input"][0]["output"])["error"]
     assert (tmp_path / "travel_plan_blake.json").exists()
 
@@ -140,7 +143,7 @@ def test_invalid_plan_is_returned_and_can_be_resubmitted(model, tmp_path):
 def test_tool_calls_after_a_save_still_run(model, tmp_path):
     second = {**PLAN, "user_name": "Luca"}
     model(reply(call("save_travel_plan", PLAN), call("save_travel_plan", second)))
-    assert agent.run_turn([]) is None
+    assert agent.run_turn([], agent.new_toolbox()) is None
     assert (tmp_path / "travel_plan_blake.json").exists()
     assert (tmp_path / "travel_plan_luca.json").exists()
 
@@ -148,25 +151,25 @@ def test_tool_calls_after_a_save_still_run(model, tmp_path):
 def test_step_limit_is_exact(model):
     fake = model(*(reply(call("load_user_profiles")) for _ in range(50)))
     with pytest.raises(RuntimeError, match="exceeded 20 model calls"):
-        agent.run_turn([])
+        agent.run_turn([], agent.new_toolbox())
     assert len(fake.calls) == agent.MAX_STEPS_PER_TURN == 20
 
 
 def test_incomplete_response_names_reason(model):
     model(reply(text("Hel"), status="incomplete", reason="max_output_tokens"))
     with pytest.raises(RuntimeError, match="incomplete: max_output_tokens"):
-        agent.run_turn([])
+        agent.run_turn([], agent.new_toolbox())
 
 
 def test_failed_response_names_error(model):
     model(reply(status="failed", error="server exploded"))
     with pytest.raises(RuntimeError, match="failed: server exploded"):
-        agent.run_turn([])
+        agent.run_turn([], agent.new_toolbox())
 
 
 def test_refusal_is_printed(model, capsys):
     model(reply(refusal("I can't help with that")))
-    agent.run_turn([])
+    agent.run_turn([], agent.new_toolbox())
     assert "I can't help with that" in capsys.readouterr().out
 
 
@@ -189,7 +192,9 @@ def test_session_continues_after_text_until_plan_saved(model, user, tmp_path, ca
 
     assert [c["previous_response_id"] for c in fake.calls] == [None, "r1", "r2"]
     assert [c["input"][0]["role"] for c in fake.calls] == ["system", "user", "user"]
-    assert all(c["tools"] is agent.TOOLS for c in fake.calls)
+    # No search was made, so every call carries just the core tools.
+    core = ["load_user_profiles", "save_travel_plan", "search_tools"]
+    assert all([t["name"] for t in c["tools"]] == core for c in fake.calls)
 
 
 @pytest.mark.parametrize("leave", ["exit", " QUIT ", EOFError(), KeyboardInterrupt()])
@@ -222,7 +227,7 @@ def test_empty_input_is_not_sent(model, user):
     ],
 )
 def test_bad_tool_calls_return_errors(name, arguments, expected):
-    output, ok = agent._dispatch(name, arguments)
+    output, ok = agent._dispatch(agent.new_toolbox(), name, arguments)
     assert not ok
     assert expected in json.loads(output)["error"]
 
@@ -238,7 +243,10 @@ def test_user_name_without_letters_is_rejected():
         tools.save_travel_plan(**{**PLAN, "user_name": "../"})
 
 
-@pytest.mark.parametrize("tool", agent.TOOLS, ids=lambda t: t["name"])
+ALL_DEFINITIONS = agent.new_toolbox().definitions() + [t.definition for t in CATALOG]
+
+
+@pytest.mark.parametrize("tool", ALL_DEFINITIONS, ids=lambda t: t["name"])
 def test_tool_schemas_meet_strict_mode_rules(tool):
     params = tool["parameters"]
     assert tool["strict"] is True

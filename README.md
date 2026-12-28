@@ -80,6 +80,30 @@ For why the agent uses two loops, see [decision record 1](docs/decisions/0001-se
 
 ---
 
+# Tool Search
+
+The agent sends the model two sets of tools:
+
+- **Core tools**, on every call: `load_user_profiles`, `save_travel_plan` and `search_tools`.
+- **Discovered tools**, from the moment a search finds them until the session ends.
+
+```text
+"Will it rain in Kyoto this week?"
+  -> search_tools("weather forecast")    loads get_weather_forecast
+  -> get_weather_forecast("Kyoto", ...)  real data from Open-Meteo
+  -> reply
+```
+
+Search is simple keyword matching, written by hand in [tool_search.py](tool_search.py). For the
+trade-offs, including why an agent this small does not strictly need it, see
+[decision record 2](docs/decisions/0002-tool-search.md).
+
+Each search is recorded in `search_log.jsonl` with the user's message, the model's query and the
+tools it loaded. To watch searches while you chat, run `tail -f search_log.jsonl` in a second
+terminal. The file contains what users typed, so git ignores it.
+
+---
+
 # Core Workflow
 
 ```text
@@ -128,13 +152,35 @@ Generated travel plans are saved as structured artifacts for downstream processi
 
 # Tools
 
-## `load_user_profiles()`
+## Core tools
+
+### `load_user_profiles()`
 
 Loads available traveler profiles from disk.
 
-## `save_travel_plan(user_name, destination, activities, ...)`
+### `save_travel_plan(user_name, destination, activities, ...)`
 
 Validates the final plan and writes it to `travel_plan_<name>.json`. See [examples/sample_travel_plan.json](examples/sample_travel_plan.json) for a sample.
+
+### `search_tools(query)`
+
+Finds tools in the catalog and loads them for the rest of the session.
+
+## Catalog tools
+
+Found through `search_tools`. All use free public APIs that need no key.
+
+| Tool | What it looks up | API |
+|---|---|---|
+| `get_weather_forecast` | Daily forecast, up to 16 days | [Open-Meteo](https://open-meteo.com/) |
+| `get_past_weather` | Last year's weather for a given month | [Open-Meteo](https://open-meteo.com/) |
+| `convert_currency` | Latest reference exchange rate | [Frankfurter](https://frankfurter.dev/) |
+| `get_public_holidays` | Public holidays by country and year | [Nager.Date](https://nagerholidays.com/) |
+
+Weather data is by Open-Meteo.com under CC BY 4.0. Its free service is for non-commercial use.
+Not every country has holiday data.
+
+No tool looks up flights, hotels or prices, so those are estimates.
 
 ---
 
@@ -154,6 +200,8 @@ Key engineering goals include:
 # Concepts Explored
 
 - OpenAI tool/function calling
+- Tool search and progressive disclosure
+- Grounding answers in live data
 - Multi-turn conversational agents
 - Structured JSON outputs
 - Schema enforcement
@@ -195,7 +243,7 @@ Type `exit` or `quit` to leave without saving a plan.
 
 ## Tests
 
-The tests use a fake client, so they need no API key and make no API calls.
+The tests use a fake model client and fake travel APIs, so they need no API key or network.
 
 ```bash
 pip install -r requirements-dev.txt
