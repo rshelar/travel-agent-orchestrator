@@ -49,9 +49,13 @@ python agent.py                       # interactive; makes paid OpenAI API calls
 
 - `agent.py`: system prompt, tool dispatch and the two loops. `run()` is the session;
   `run_turn()` is one agent turn, which may take many model calls.
-- `tools.py`: the tool definitions sent to the model, and their implementations.
+- `tools.py`: the core tools' definitions and implementations.
+- `tool_search.py`: `search_tools`, and the `Toolbox` holding one session's loaded tools.
+- `search_log.py`: records each `search_tools` call in `search_log.jsonl`, which git ignores.
+- `travel_tools.py`: `CATALOG`, the tools found by searching. They call free public APIs.
 - `schemas/`: Pydantic models. `TravelPlan` validates a plan before it is saved.
 - `tests/test_agent.py`: tests that use a scripted `FakeClient` in place of OpenAI.
+- `tests/test_tool_search.py`: tests for search and the catalog tools, with the APIs faked.
 - `user_profiles.txt`: sample traveler profiles.
 - `examples/`: a sample plan and a standalone demo. The agent uses neither.
 - `README.md`: the project overview and current design.
@@ -81,16 +85,20 @@ The last two rules describe where the project is heading. The code does not enfo
 
 ### Adding or changing a tool
 
-1. Update the definition in `tools.py`. Strict mode needs every property in `required` and
-   `additionalProperties: false`; make optional fields nullable.
+1. Update the definition, in `travel_tools.py` for most tools or `tools.py` for a core tool.
+   Strict mode needs every property in `required` and `additionalProperties: false`; make
+   optional fields nullable.
 2. Update the implementation, and the matching Pydantic model if there is one.
-3. Register new tools in both `TOOLS` and `TOOL_DISPATCH` in `agent.py`.
+3. Register new tools in `CATALOG`. Use `CORE_TOOLS` in `agent.py` only if nearly every session
+   needs the tool. Put the words a search would use in the description, and name any new kind
+   of tool in the `search_tools` description.
 4. Test success, invalid arguments and failure.
 
 ## Testing
 
 - Run `python -m pytest` before calling a change done. Add tests for new behavior.
-- Automated tests must never call the real API. Script the model's replies with `FakeClient`.
+- Automated tests must never call a real API, OpenAI or travel. Script the model's
+  replies with `FakeClient`.
 - These tests check the code around the model, not the quality of its answers. After changing
   the prompt, model or tool descriptions, also ask for a live multi-turn run, and say plainly
   if one has not been done.

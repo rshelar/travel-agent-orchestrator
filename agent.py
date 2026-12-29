@@ -30,7 +30,8 @@ Who calls the tools?
         user message -> model asks for a tool -> program runs it -> result goes to the model
 
     That middle step, _dispatch(), is where an agent can check a request, refuse it or ask
-    the user to approve it. Here it runs any tool it knows.
+    the user to approve it. Here it runs any tool that is loaded; see tool_search.py for how
+    the model loads more.
 
 The two loops:
 
@@ -47,12 +48,15 @@ import json
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from search_log import log_search
+from tool_search import Tool, Toolbox
 from tools import (
     LOAD_USER_PROFILES_TOOL,
     SAVE_TRAVEL_PLAN_TOOL,
     load_user_profiles,
     save_travel_plan,
 )
+from travel_tools import CATALOG
 
 load_dotenv()
 client = OpenAI()
@@ -70,24 +74,31 @@ SYSTEM_PROMPT = """You are a friendly and knowledgeable travel assistant.
 4. When the user says they are ready, call save_travel_plan with the final plan.
    If it returns an error, fix the plan and call it again.
 
+You start with a few tools. For live facts such as weather, exchange rates or public
+holidays, call search_tools to load a tool that can look them up, then use that tool.
+Do not state such facts from memory. No tool can look up prices or availability of flights,
+hotels or activities, so call any you mention estimates.
+
 Talk to the user directly in plain text. Ask one or two questions at a time."""
 
-TOOLS = [LOAD_USER_PROFILES_TOOL, SAVE_TRAVEL_PLAN_TOOL]
+# Sent on every model call. Keep this short: only tools that nearly every session needs.
+# Toolbox adds search_tools, which finds the tools in CATALOG.
+CORE_TOOLS = [
+    Tool(LOAD_USER_PROFILES_TOOL, load_user_profiles),
+    Tool(SAVE_TRAVEL_PLAN_TOOL, save_travel_plan),
+]
 
-TOOL_DISPATCH = {
-    "load_user_profiles": load_user_profiles,
-    "save_travel_plan": save_travel_plan,
-}
+
+def new_toolbox() -> Toolbox:
+    return Toolbox(CORE_TOOLS, CATALOG)
 
 
-def _dispatch(tool_name: str, arguments: str) -> tuple[str, bool]:
+def _dispatch(toolbox: Toolbox, tool_name: str, arguments: str) -> tuple[str, bool]:
     """Run one tool. Returns (output, ok). Errors go back to the model, never raise."""
-    fn = TOOL_DISPATCH.get(tool_name)
-    if fn is None:
-        return json.dumps({"error": f"Unknown tool: {tool_name}"}), False
     try:
-        return str(fn(**json.loads(arguments))), True
-    except Exception as exc:  # includes JSONDecodeError and pydantic ValidationError
+        tool = toolbox.find(tool_name)
+        return str(tool.run(**json.loads(arguments))), True
+    except Exception as exc:  # bad arguments, a tool that is not loaded, a failed API call
         return json.dumps({"error": f"{type(exc).__name__}: {exc}"}), False
 
 
@@ -111,7 +122,9 @@ def _print_messages(response) -> None:
                 print(f"\nAssistant: {text}")
 
 
-def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | None:
+def run_turn(
+    turn_input: list[dict], toolbox: Toolbox, previous_id: str | None = None
+) -> str | None:
     """Inner loop: run one agent turn, from the user's message to the agent's reply.
 
     A turn is NOT one model call. Each response from the model may ask for tools, and
@@ -130,14 +143,19 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
     Returns the id of the turn's last response, which the next turn continues from,
     or None if the plan was saved and the session is finished.
     """
+    # Keep the user's message for the search log, because turn_input is replaced by tool results
+    # after the first model call. The opening turn has only a system prompt, so it is None.
+    user_message = next((m["content"] for m in turn_input if m.get("role") == "user"), None)
+
     for _ in range(MAX_STEPS_PER_TURN):
         # previous_response_id carries the history, but not the tool definitions,
-        # so tools are passed on every call.
+        # so tools are passed on every call. Ask the toolbox each time, because a search in
+        # the previous step may have added some.
         response = client.responses.create(
             model=MODEL,
             input=turn_input,
             previous_response_id=previous_id,
-            tools=TOOLS,
+            tools=toolbox.definitions(),
         )
         _check_status(response)
         _print_messages(response)
@@ -156,10 +174,18 @@ def run_turn(turn_input: list[dict], previous_id: str | None = None) -> str | No
         results = []
         plan_saved = False
         for tc in tool_calls:
-            output, ok = _dispatch(tc.name, tc.arguments)
+            output, ok = _dispatch(toolbox, tc.name, tc.arguments)
             results.append(
                 {"type": "function_call_output", "call_id": tc.call_id, "output": output}
             )
+            if tc.name == "search_tools":
+                log_search(
+                    model=MODEL,
+                    response_id=response.id,
+                    user_message=user_message,
+                    arguments=tc.arguments,
+                    output=output,
+                )
             if tc.name == "save_travel_plan" and ok:
                 print(f"\n{output}")
                 # Why not return here? Saving is the final step, so this should be the
@@ -213,7 +239,9 @@ def run() -> None:
     fails or a turn hits its step limit, run_turn() raises an error instead.
     """
     # The system prompt is sent once; previous_response_id carries it from here on.
-    response_id = run_turn([{"role": "system", "content": SYSTEM_PROMPT}])
+    # Tools are not carried, so the toolbox lives here and remembers what was discovered.
+    toolbox = new_toolbox()
+    response_id = run_turn([{"role": "system", "content": SYSTEM_PROMPT}], toolbox)
 
     while True:
         if response_id is None:
@@ -223,7 +251,7 @@ def run() -> None:
         if message is None:
             print("\nSession ended without a saved plan.")
             return
-        response_id = run_turn([{"role": "user", "content": message}], response_id)
+        response_id = run_turn([{"role": "user", "content": message}], toolbox, response_id)
 
 
 if __name__ == "__main__":

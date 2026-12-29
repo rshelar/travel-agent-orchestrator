@@ -6,3 +6,6 @@ __pycache__/
 
 # Plans written by the agent
 travel_plan_*.json
+
+# What users typed when the agent searched for tools
+search_log.jsonl
