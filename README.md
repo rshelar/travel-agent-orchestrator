@@ -260,15 +260,10 @@ python -m examples.structured_output_demo
 
 ---
 
-# Future Improvements
+# Roadmap
 
-Potential future enhancements include:
-- memory persistence across sessions
-- retrieval-augmented profile enrichment
-- streaming responses
-- async tool execution
-- multi-agent planning flows
-- web-based interaction interfaces
+See [PLAN.md](PLAN.md) for the milestones and their order, and
+[GitHub Issues](https://github.com/rshelar/travel-agent-orchestrator/issues) for the details.
 
 ---
 

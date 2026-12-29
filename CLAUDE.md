@@ -59,6 +59,8 @@ python agent.py                       # interactive; makes paid OpenAI API calls
 - `user_profiles.txt`: sample traveler profiles.
 - `examples/`: a sample plan and a standalone demo. The agent uses neither.
 - `README.md`: the project overview and current design.
+- `PLAN.md`: the milestones and their order. Check it and the open GitHub Issues before starting
+  new work. Progress is tracked in the issues, not in this file.
 - `docs/decisions/`: why major design choices were made. Read the relevant record before
   changing the agent loop or another design it covers.
 
