@@ -59,6 +59,10 @@ python agent.py                       # interactive; makes paid OpenAI API calls
 - `user_profiles.txt`: sample traveler profiles.
 - `examples/`: a sample plan and a standalone demo. The agent uses neither.
 - `README.md`: the project overview and current design.
+- `docs/concepts/`: notes on agent engineering concepts. They describe ideas and proposals, not
+  what the code does. State at the top whether the concept is built yet.
+- `docs/designs/`: proposed designs for features, one file each. Read the matching one before
+  building a feature. A proposal is not a decision: check its status and open questions first.
 - `docs/decisions/`: why major design choices were made. Read the relevant record before
   changing the agent loop or another design it covers.
 
