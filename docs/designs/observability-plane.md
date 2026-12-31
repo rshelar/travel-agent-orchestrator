@@ -5,6 +5,17 @@
 - **First story** — [#8, record a full trace of each session](https://github.com/rshelar/travel-agent-orchestrator/issues/8)
 - **Accepted storage decision** — [ADR 003, traces in files and evaluation results in SQLite](../decisions/0003-trace-and-eval-storage.md)
 
+## Terminology
+
+| Term | Meaning in this design | Example |
+| --- | --- | --- |
+| **Workflow** | The steps a traveler takes to complete a goal. A future version could carry a workflow across sessions. | Plan a Maui trip from the first idea through acceptance of the itinerary. |
+| **Session** | One conversation with the agent, which can include many turns. | On Monday, the traveler discusses dates and weather. |
+| **Turn** | One round of agent work, usually triggered by a user message. The opening turn starts with the system prompt alone. | The agent answers “Will it rain in Maui next week?” |
+| **Trace** | The execution history of one turn, showing how its operations fit together. | Follow the weather question from the first model call through tool discovery and the forecast lookup to the reply. |
+| **Span** | A timed operation in a trace. The root span covers the turn. Child spans cover individual operations and can have children of their own. | The forecast tool's span contains a span for the geocoding request. |
+| **Event** | A record of a single moment during execution. | Tool search loaded `get_weather_forecast`. |
+
 ## The incident we should be able to debug
 
 In the [Maui planning session](https://github.com/rshelar/travel-agent-orchestrator/issues/7),
@@ -31,10 +42,6 @@ A successful API response, a valid JSON document and a satisfactory itinerary ar
 different outcomes. Track them separately.
 
 ## Follow one conversation across turns
-
-A **trace** groups the work done for one request. A **span** represents an operation with
-a start, an end and an outcome. An **event** records something that happened at a point
-in time, such as a tool being selected.
 
 We could trace an entire conversation as one operation. That makes a short chat easy to
 read, but a traveler might leave for lunch or never come back. A session duration then
