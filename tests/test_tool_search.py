@@ -188,7 +188,7 @@ def test_missing_holiday_data_is_not_reported_as_no_holidays(api):
 def test_unknown_city_is_an_error(api):
     api((200, {}))
     # Some regions, such as Tuscany, are not found at all, so this error must help too.
-    with pytest.raises(ValueError, match="No city called 'Nowhere'.*popular towns"):
+    with pytest.raises(ValueError, match="No city called 'Nowhere'.*popular tourist towns"):
         travel_tools.get_weather_forecast("Nowhere", "JP", 1)
 
 
@@ -207,7 +207,7 @@ def test_island_is_refused_and_the_model_is_told_to_pick_a_town(api, name, argum
     assert not ok
     error = json.loads(output)["error"]
     assert "'Maui' is not a town" in error
-    assert "popular towns" in error
+    assert "popular tourist towns" in error
     assert len(requests) == 1  # only the place lookup: no weather was fetched
 
 

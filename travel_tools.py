@@ -47,7 +47,7 @@ def _code(value: str, length: int, kind: str) -> str:
 # The model reads this in the error and tries again, so say what to do next. Naming the towns
 # matters because one town cannot speak for a whole region.
 _PICK_A_TOWN = (
-    "For an island or region, call again with one or two popular towns there, "
+    "For an island or region, call again with one or two popular tourist towns there, "
     "and tell the user which towns you used."
 )
 
@@ -178,7 +178,7 @@ _CITY = {
     "type": "string",
     "description": (
         "Name of one town or city only, such as 'Kyoto'. Not an island or region: for those, "
-        "choose a popular town there, such as 'Kahului' for Maui."
+        "choose a popular tourist town there, such as 'Kihei' for Maui."
     ),
 }
 _COUNTRY = {"type": "string", "description": "Two-letter ISO country code, such as 'JP'."}
