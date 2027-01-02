@@ -44,6 +44,7 @@ The two loops:
 """
 
 import json
+from collections import Counter
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -63,6 +64,7 @@ client = OpenAI()
 
 MODEL = "gpt-4.1"
 MAX_STEPS_PER_TURN = 20
+MAX_FAILED_ROUNDS = 3  # in a row, for one tool. A starting guess, not a measured value.
 EXIT_WORDS = {"exit", "quit"}
 
 SYSTEM_PROMPT = """You are a friendly and knowledgeable travel assistant.
@@ -122,6 +124,33 @@ def _print_messages(response) -> None:
                 print(f"\nAssistant: {text}")
 
 
+def _wrap_up(turn_input: list[dict], toolbox: Toolbox, previous_id: str, reason: str) -> str:
+    """End a turn that is going nowhere: make one last model call, with tools turned off.
+
+    This is graceful degradation: when the agent cannot finish, it stops cheaply, says so and
+    asks for help. Raising an error instead would end the program and lose the conversation.
+
+    Asking the model to stop would only be a request. tool_choice="none" makes the API enforce
+    it, so the model can only reply, and the turn is sure to end here.
+    """
+    note = (
+        f"{reason} Tools are off for this reply, and work again after the user's next message. "
+        "Tell the user plainly what you could not do. Do not fill the gap with a guess. "
+        "Ask for what would help, such as a different place."
+    )
+    response = client.responses.create(
+        model=MODEL,
+        # Keep the tool results: the API expects one for every call the model made.
+        input=[*turn_input, {"role": "system", "content": note}],
+        previous_response_id=previous_id,
+        tools=toolbox.definitions(),
+        tool_choice="none",
+    )
+    _check_status(response)
+    _print_messages(response)
+    return response.id
+
+
 def run_turn(
     turn_input: list[dict], toolbox: Toolbox, previous_id: str | None = None
 ) -> str | None:
@@ -138,7 +167,9 @@ def run_turn(
           -> model call 3: "Here's my idea" -> no tool call, so the turn is over
 
     In principle a turn can be that long. In this program MAX_STEPS_PER_TURN sets a much
-    lower cap, so a model that never stops asking for tools cannot run forever.
+    lower cap, so a model that never stops asking for tools cannot run forever. A tool that
+    keeps failing ends the turn sooner, after MAX_FAILED_ROUNDS. Either way the user gets a
+    reply, from _wrap_up().
 
     Returns the id of the turn's last response, which the next turn continues from,
     or None if the plan was saved and the session is finished.
@@ -147,7 +178,9 @@ def run_turn(
     # after the first model call. The opening turn has only a system prompt, so it is None.
     user_message = next((m["content"] for m in turn_input if m.get("role") == "user"), None)
 
-    for _ in range(MAX_STEPS_PER_TURN):
+    failed_rounds = Counter()  # tool name -> responses in a row where every call to it failed
+
+    for _ in range(MAX_STEPS_PER_TURN - 1):  # the last call is kept for _wrap_up()
         # previous_response_id carries the history, but not the tool definitions,
         # so tools are passed on every call. Ask the toolbox each time, because a search in
         # the previous step may have added some.
@@ -172,12 +205,15 @@ def run_turn(
         # one, and only then decide what to do next. If the conversation continues, the
         # API expects a result for each call, matched by call_id.
         results = []
+        succeeded = set()
         plan_saved = False
         for tc in tool_calls:
             output, ok = _dispatch(toolbox, tc.name, tc.arguments)
             results.append(
                 {"type": "function_call_output", "call_id": tc.call_id, "output": output}
             )
+            if ok:
+                succeeded.add(tc.name)
             if tc.name == "search_tools":
                 log_search(
                     model=MODEL,
@@ -206,7 +242,17 @@ def run_turn(
         # Send them, including any errors, as the input of the next model call.
         turn_input, previous_id = results, response.id
 
-    raise RuntimeError(f"Turn exceeded {MAX_STEPS_PER_TURN} model calls")
+        # An error gives the model a chance to correct itself, but not endless chances. Count
+        # responses, not calls: calls in one response were all written before the model saw an
+        # error, so together they are one attempt.
+        for name in {tc.name for tc in tool_calls}:
+            failed_rounds[name] = 0 if name in succeeded else failed_rounds[name] + 1
+            if failed_rounds[name] >= MAX_FAILED_ROUNDS:
+                reason = f"{name} failed {MAX_FAILED_ROUNDS} times in a row."
+                return _wrap_up(turn_input, toolbox, previous_id, reason)
+
+    reason = "This turn reached its limit of model calls."
+    return _wrap_up(turn_input, toolbox, previous_id, reason)
 
 
 def _read_user_message() -> str | None:
@@ -236,7 +282,7 @@ def run() -> None:
     With a single loop, a plain reply from the model would end the whole program.
 
     The session ends when the plan is saved or the user leaves. If a model response
-    fails or a turn hits its step limit, run_turn() raises an error instead.
+    fails, run_turn() raises an error instead.
     """
     # The system prompt is sent once; previous_response_id carries it from here on.
     # Tools are not carried, so the toolbox lives here and remembers what was discovered.

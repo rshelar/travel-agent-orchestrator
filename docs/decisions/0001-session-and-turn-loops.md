@@ -1,6 +1,6 @@
 # 1. Separate the session loop from the turn loop
 
-- **Status:** Accepted
+- **Status:** Accepted. What happens at the 20-call limit is superseded by [record 4](0004-stop-after-repeated-failures.md).
 - **Date:** 2026-12-20
 - **Implemented in:** [PR #1](https://github.com/rshelar/travel-agent-orchestrator/pull/1)
 - **Concepts:** the agent loop, tool calling, multi-turn conversation

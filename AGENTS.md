@@ -79,7 +79,8 @@ to change it.
 - **Return tool errors to the model** as `{"error": "..."}` so it can correct itself. A bad
   tool call must not crash the agent.
 - **Answer every tool call** with a result matching its `call_id` whenever the turn continues.
-- **Put a limit on every loop** that the model controls, such as `MAX_STEPS_PER_TURN`.
+- **Put a limit on every loop** that the model controls, such as `MAX_STEPS_PER_TURN`. At the
+  limit, reply to the user and keep the session. Don't crash.
 - **Plain text for conversation, structured data for actions.** A reply without a tool call
   ends the agent's turn, not the session.
 - **Never invent travel facts.** Prices, availability and bookings must come from a tool.
