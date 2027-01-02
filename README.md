@@ -180,6 +180,9 @@ Found through `search_tools`. All use free public APIs that need no key.
 Weather data is by Open-Meteo.com under CC BY 4.0. Its free service is for non-commercial use.
 Not every country has holiday data.
 
+The weather tools need a town or city. For an island or region such as Maui, they return an error
+that tells the model to try a popular town there, because one point cannot represent the whole area.
+
 No tool looks up flights, hotels or prices, so those are estimates.
 
 ---
