@@ -89,11 +89,11 @@ def get_past_weather(city: str, country_code: str, month: int) -> str:
         raise ValueError("month must be from 1 to 12")
     place = _find_city(city, country_code)
     year = date.today().year - 1  # the latest year that is sure to have the whole month
-    last_day = calendar.monthrange(year, month)[1]
+    last_day_of_month = calendar.monthrange(year, month)[1]
     daily = _get(
         "https://archive-api.open-meteo.com/v1/archive",
         latitude=place["latitude"], longitude=place["longitude"], timezone="auto",
-        start_date=f"{year}-{month:02}-01", end_date=f"{year}-{month:02}-{last_day}",
+        start_date=f"{year}-{month:02}-01", end_date=f"{year}-{month:02}-{last_day_of_month}",
         daily="temperature_2m_max,temperature_2m_min,precipitation_sum",
     )["daily"]
     return json.dumps({
