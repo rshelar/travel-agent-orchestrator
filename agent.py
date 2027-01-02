@@ -44,7 +44,7 @@ The two loops:
 """
 
 import json
-from collections import Counter
+from collections import defaultdict
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -64,7 +64,7 @@ client = OpenAI()
 
 MODEL = "gpt-4.1"
 MAX_STEPS_PER_TURN = 20
-MAX_FAILED_ROUNDS = 3  # in a row, for one tool. A starting guess, not a measured value.
+MAX_FAILED_ROUNDS = 3  # for one tool, in one turn. A starting guess, not a measured value.
 EXIT_WORDS = {"exit", "quit"}
 
 SYSTEM_PROMPT = """You are a friendly and knowledgeable travel assistant.
@@ -143,6 +143,8 @@ def _wrap_up(turn_input: list[dict], toolbox: Toolbox, previous_id: str, reason:
         # Keep the tool results: the API expects one for every call the model made.
         input=[*turn_input, {"role": "system", "content": note}],
         previous_response_id=previous_id,
+        # tool_choice is what stops tool calls. Leaving the tools out would stop them too, but
+        # the definitions are part of the prompt prefix that OpenAI caches, so keep them the same.
         tools=toolbox.definitions(),
         tool_choice="none",
     )
@@ -178,7 +180,7 @@ def run_turn(
     # after the first model call. The opening turn has only a system prompt, so it is None.
     user_message = next((m["content"] for m in turn_input if m.get("role") == "user"), None)
 
-    failed_rounds = Counter()  # tool name -> responses in a row where every call to it failed
+    tool_failure_count = defaultdict(int)  # tool name -> responses in which it failed
 
     for _ in range(MAX_STEPS_PER_TURN - 1):  # the last call is kept for _wrap_up()
         # previous_response_id carries the history, but not the tool definitions,
@@ -205,15 +207,20 @@ def run_turn(
         # one, and only then decide what to do next. If the conversation continues, the
         # API expects a result for each call, matched by call_id.
         results = []
-        succeeded = set()
+        failed_tools = set()  # in this response
         plan_saved = False
         for tc in tool_calls:
             output, ok = _dispatch(toolbox, tc.name, tc.arguments)
             results.append(
                 {"type": "function_call_output", "call_id": tc.call_id, "output": output}
             )
-            if ok:
-                succeeded.add(tc.name)
+            # An error gives the model a chance to correct itself, but not endless chances.
+            # Count a tool once per response: the model wrote all of these calls before it saw
+            # an error. If it asks about Maui, Oahu and Kauai together and all three fail, that
+            # is one attempt, and it should still get to try again with towns.
+            if not ok and tc.name not in failed_tools:
+                failed_tools.add(tc.name)
+                tool_failure_count[tc.name] += 1
             if tc.name == "search_tools":
                 log_search(
                     model=MODEL,
@@ -242,14 +249,12 @@ def run_turn(
         # Send them, including any errors, as the input of the next model call.
         turn_input, previous_id = results, response.id
 
-        # An error gives the model a chance to correct itself, but not endless chances. Count
-        # responses, not calls: calls in one response were all written before the model saw an
-        # error, so together they are one attempt.
-        for name in {tc.name for tc in tool_calls}:
-            failed_rounds[name] = 0 if name in succeeded else failed_rounds[name] + 1
-            if failed_rounds[name] >= MAX_FAILED_ROUNDS:
-                reason = f"{name} failed {MAX_FAILED_ROUNDS} times in a row."
-                return _wrap_up(turn_input, toolbox, previous_id, reason)
+        # Check only now, not inside the loop above: every call needs a result, even if an
+        # earlier one used up the last chance.
+        stuck = [name for name, count in tool_failure_count.items() if count >= MAX_FAILED_ROUNDS]
+        if stuck:
+            reason = f"{', '.join(stuck)} failed {MAX_FAILED_ROUNDS} times in this turn."
+            return _wrap_up(turn_input, toolbox, previous_id, reason)
 
     reason = "This turn reached its limit of model calls."
     return _wrap_up(turn_input, toolbox, previous_id, reason)

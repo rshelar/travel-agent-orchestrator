@@ -177,7 +177,7 @@ def test_repeated_failures_stop_the_turn_and_the_session_continues(model, user, 
     # The failed call still gets its result, followed by the reason for stopping.
     result, note = wrap_up["input"]
     assert result["call_id"] == "x"
-    assert "save_travel_plan failed 3 times in a row" in note["content"]
+    assert "save_travel_plan failed 3 times in this turn" in note["content"]
     # The next turn carries on from the wrap-up reply, with tools on again.
     assert next_turn["previous_response_id"] == "r5"
     assert not tools_off(next_turn)
@@ -192,11 +192,24 @@ def test_failures_in_one_response_count_once(model):
     assert not tools_off(fake.calls[1])
 
 
-def test_a_success_resets_the_count(model):
+def test_failures_are_counted_for_each_tool_and_a_success_does_not_reset_them(model):
     good, bad = call("load_user_profiles"), call("load_user_profiles", "{bad")
-    fake = model(*(reply(c) for c in [bad, bad, good, bad, bad]), reply(text("Done")))
+    other = call("save_travel_plan", "{bad")
+    fake = model(*(reply(c) for c in [bad, other, bad, good, other, bad]), reply(text("Help?")))
     agent.run_turn([], agent.new_toolbox())
-    assert not any(tools_off(c) for c in fake.calls)
+    # load_user_profiles fails for the third time in call 6. save_travel_plan only failed twice.
+    assert [tools_off(c) for c in fake.calls] == [False] * 6 + [True]
+    assert fake.calls[6]["input"][-1]["content"].startswith("load_user_profiles failed 3 times")
+
+
+def test_every_call_gets_a_result_when_the_limit_is_reached(model):
+    bad = call("save_travel_plan", "{bad", call_id="a")
+    fake = model(
+        reply(bad), reply(bad), reply(bad, call("load_user_profiles", call_id="b")),
+        reply(text("Help?")),
+    )
+    agent.run_turn([], agent.new_toolbox())
+    assert [r["call_id"] for r in fake.calls[3]["input"][:-1]] == ["a", "b"]
 
 
 def test_incomplete_response_names_reason(model):

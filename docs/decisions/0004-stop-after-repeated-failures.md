@@ -27,15 +27,17 @@ for every tool, and the API enforces it with `tool_choice="none"`.
 
 We chose option C. The turn ends with a last, tool-free reply when either:
 
-- **one tool fails in 3 responses in a row** (`MAX_FAILED_ROUNDS`), or
+- **one tool has failed in 3 responses** during the turn (`MAX_FAILED_ROUNDS`), or
 - **the turn has used 19 model calls.** The last reply is the 20th, so `MAX_STEPS_PER_TURN` still
   holds.
 
 The last call includes a note telling the model to say what it could not do, not to guess, and to
 ask the user for what would help. Tools work again in the next turn.
 
-Several failed calls in one response count once, because the model wrote them all before it saw an
-error. A successful call resets that tool's count.
+Several failed calls to a tool in one response count once, because the model wrote them all before
+it saw an error. If it asks about Maui, Oahu and Kauai together and all three fail, it still gets to
+try again with towns. A success does not reset the count, which keeps the rule simple and the cost
+of a turn bounded.
 
 ## Consequences
 
@@ -50,4 +52,5 @@ error. A successful call resets that tool's count.
 - All errors count the same. A network timeout might deserve a retry by our code, without using a
   model call. See [#17](https://github.com/rshelar/travel-agent-orchestrator/issues/17).
 - What the last reply says still depends on the model. It could ignore the note and guess.
-- One broken tool ends the turn, even if the model could have carried on with others.
+- One failing tool ends the turn, even if the model was making progress or could have carried on
+  with other tools.
