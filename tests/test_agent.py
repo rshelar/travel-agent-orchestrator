@@ -148,11 +148,68 @@ def test_tool_calls_after_a_save_still_run(model, tmp_path):
     assert (tmp_path / "travel_plan_luca.json").exists()
 
 
-def test_step_limit_is_exact(model):
-    fake = model(*(reply(call("load_user_profiles")) for _ in range(50)))
-    with pytest.raises(RuntimeError, match="exceeded 20 model calls"):
-        agent.run_turn([], agent.new_toolbox())
+def tools_off(request):
+    return request.get("tool_choice") == "none"
+
+
+def test_step_limit_ends_with_a_reply_not_a_crash(model):
+    # These calls all succeed, so only the step limit can stop them.
+    fake = model(*(reply(call("load_user_profiles")) for _ in range(19)), reply(text("Help?")))
+    assert agent.run_turn([], agent.new_toolbox()) == "r20"
     assert len(fake.calls) == agent.MAX_STEPS_PER_TURN == 20
+    assert [tools_off(c) for c in fake.calls] == [False] * 19 + [True]
+
+
+def test_repeated_failures_stop_the_turn_and_the_session_continues(model, user, capsys):
+    fail = call("save_travel_plan", "{bad", call_id="x")
+    fake = model(
+        reply(text("Hi")),
+        *(reply(fail) for _ in range(agent.MAX_FAILED_ROUNDS)),
+        reply(text("I couldn't do that. What should I change?")),
+        reply(text("Thanks, that works")),
+    )
+    user("Save it", "Try this instead", "exit")
+    agent.run()
+
+    last_try, wrap_up, next_turn = fake.calls[3:]
+    assert not tools_off(last_try)
+    assert tools_off(wrap_up)
+    # The failed call still gets its result, followed by the reason for stopping.
+    result, note = wrap_up["input"]
+    assert result["call_id"] == "x"
+    assert "save_travel_plan failed 3 times in this turn" in note["content"]
+    # The next turn carries on from the wrap-up reply, with tools on again.
+    assert next_turn["previous_response_id"] == "r5"
+    assert not tools_off(next_turn)
+    assert "What should I change?" in capsys.readouterr().out
+
+
+def test_failures_in_one_response_count_once(model):
+    # The model wrote all three before seeing an error, so it has had no chance to correct them.
+    bad = [call("save_travel_plan", "{bad", call_id=i) for i in "abc"]
+    fake = model(reply(*bad), reply(text("Sorry")))
+    agent.run_turn([], agent.new_toolbox())
+    assert not tools_off(fake.calls[1])
+
+
+def test_failures_are_counted_for_each_tool_and_a_success_does_not_reset_them(model):
+    good, bad = call("load_user_profiles"), call("load_user_profiles", "{bad")
+    other = call("save_travel_plan", "{bad")
+    fake = model(*(reply(c) for c in [bad, other, bad, good, other, bad]), reply(text("Help?")))
+    agent.run_turn([], agent.new_toolbox())
+    # load_user_profiles fails for the third time in call 6. save_travel_plan only failed twice.
+    assert [tools_off(c) for c in fake.calls] == [False] * 6 + [True]
+    assert fake.calls[6]["input"][-1]["content"].startswith("load_user_profiles failed 3 times")
+
+
+def test_every_call_gets_a_result_when_the_limit_is_reached(model):
+    bad = call("save_travel_plan", "{bad", call_id="a")
+    fake = model(
+        reply(bad), reply(bad), reply(bad, call("load_user_profiles", call_id="b")),
+        reply(text("Help?")),
+    )
+    agent.run_turn([], agent.new_toolbox())
+    assert [r["call_id"] for r in fake.calls[3]["input"][:-1]] == ["a", "b"]
 
 
 def test_incomplete_response_names_reason(model):

@@ -70,9 +70,10 @@ How things stop:
 | Plan saved | Confirmation is printed and the session ends |
 | User types `exit` or `quit`, or presses Ctrl-D or Ctrl-C at the prompt | Session ends without a saved plan |
 | Response is incomplete or failed | Error naming the reason |
-| A turn uses 20 model calls (`MAX_STEPS_PER_TURN`) | Error |
+| The same tool fails in 3 responses in one turn (`MAX_FAILED_ROUNDS`) | The agent says what it could not do and asks the user for help. The session continues |
+| A turn reaches 20 model calls (`MAX_STEPS_PER_TURN`) | Same as above |
 
-A tool error does not stop the agent. It is returned to the model as `{"error": "..."}` so the model can correct its call.
+A tool error does not stop the agent. It is returned to the model as `{"error": "..."}` so the model can correct its call. If it keeps failing, the last model call of the turn has tools turned off, so the model has to reply. See [decision record 4](docs/decisions/0004-stop-after-repeated-failures.md).
 
 Conversation history is kept by OpenAI and linked through `previous_response_id`, so the system prompt is sent only once.
 
