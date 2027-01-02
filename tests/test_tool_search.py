@@ -42,7 +42,13 @@ def api(monkeypatch):
 
 
 KYOTO = (200, {"results": [
-    {"name": "Kyoto", "admin1": "Kyoto", "country": "Japan", "latitude": 35, "longitude": 135},
+    {"name": "Kyoto", "admin1": "Kyoto", "country": "Japan", "latitude": 35, "longitude": 135,
+     "feature_code": "PPLA"},
+]})
+# The real reply for Maui: one point on the side of a volcano, 1,619 m up.
+MAUI = (200, {"results": [
+    {"name": "Maui", "admin1": "Hawaii", "country": "United States", "latitude": 20.77024,
+     "longitude": -156.26816, "elevation": 1619, "feature_code": "ISL"},
 ]})
 RATE = (200, {"date": "2026-12-28", "rate": 150.0})
 CONVERT = {"amount": 300, "from_currency": "USD", "to_currency": "JPY"}
@@ -181,8 +187,36 @@ def test_missing_holiday_data_is_not_reported_as_no_holidays(api):
 
 def test_unknown_city_is_an_error(api):
     api((200, {}))
-    with pytest.raises(ValueError, match="No city called 'Nowhere'"):
+    # Some regions, such as Tuscany, are not found at all, so this error must help too.
+    with pytest.raises(ValueError, match="No city called 'Nowhere'.*popular tourist towns"):
         travel_tools.get_weather_forecast("Nowhere", "JP", 1)
+
+
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("get_weather_forecast", {"city": "Maui", "country_code": "US", "days": 1}),
+        ("get_past_weather", {"city": "Maui", "country_code": "US", "month": 4}),
+    ],
+)
+def test_island_is_refused_and_the_model_is_told_to_pick_a_town(api, name, arguments):
+    requests = api(MAUI)
+    toolbox = agent.new_toolbox()
+    toolbox.search("weather")
+    output, ok = agent._dispatch(toolbox, name, json.dumps(arguments))
+    assert not ok
+    error = json.loads(output)["error"]
+    assert "'Maui' is not a town" in error
+    assert "popular tourist towns" in error
+    assert len(requests) == 1  # only the place lookup: no weather was fetched
+
+
+def test_place_of_unknown_kind_is_refused(api):
+    place = {"name": "Somewhere", "latitude": 1, "longitude": 1}  # no feature_code
+    requests = api((200, {"results": [place]}))
+    with pytest.raises(ValueError, match="not a town"):
+        travel_tools.get_past_weather("Somewhere", "US", 4)
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize(

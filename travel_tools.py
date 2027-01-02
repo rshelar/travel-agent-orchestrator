@@ -44,15 +44,35 @@ def _code(value: str, length: int, kind: str) -> str:
     return code
 
 
+# The model reads this in the error and tries again, so say what to do next. Naming the towns
+# matters because one town cannot speak for a whole region.
+_PICK_A_TOWN = (
+    "For an island or region, call again with one or two popular tourist towns there, "
+    "and tell the user which towns you used."
+)
+
+
 def _find_city(city: str, country_code: str) -> dict:
-    """Turn a city name into coordinates, which the weather APIs need."""
+    """Turn a city name into coordinates, which the weather APIs need.
+
+    The API returns one point per place. That can stand for a town, but not for an island: the
+    point for Maui is 1,619 m up a volcano, far colder and wetter than the coast.
+
+    So refuse anything that is not a town, and let the model choose one. It knows the
+    conversation, and this code does not. Don't use the next result instead: results share a
+    name, not a location. For Bali, the next one is Balikpapan, a city on another island.
+    """
     data = _get(
         "https://geocoding-api.open-meteo.com/v1/search",
         name=city, countryCode=_code(country_code, 2, "country_code"), count=1,
     )
     if not data.get("results"):
-        raise ValueError(f"No city called {city!r} found in {country_code}")
-    return data["results"][0]
+        raise ValueError(f"No city called {city!r} found in {country_code}. {_PICK_A_TOWN}")
+    place = data["results"][0]
+    # Codes for towns and cities all start with PPL ("populated place"). An island is ISL.
+    if not place.get("feature_code", "").startswith("PPL"):
+        raise ValueError(f"{place['name']!r} is not a town or city. {_PICK_A_TOWN}")
+    return place
 
 
 def _place_name(place: dict) -> str:
@@ -153,7 +173,14 @@ def _definition(name: str, description: str, properties: dict) -> dict:
     }
 
 
-_CITY = {"type": "string", "description": "City name only, such as 'Kyoto'."}
+# This asks for a town, but the model may still send an island. _find_city() enforces it.
+_CITY = {
+    "type": "string",
+    "description": (
+        "Name of one town or city only, such as 'Kyoto'. Not an island or region: for those, "
+        "choose a popular tourist town there, such as 'Kihei' for Maui."
+    ),
+}
 _COUNTRY = {"type": "string", "description": "Two-letter ISO country code, such as 'JP'."}
 _CURRENCY = {"type": "string", "description": "Three-letter ISO currency code, such as 'JPY'."}
 
